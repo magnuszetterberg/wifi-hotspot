@@ -13,7 +13,7 @@ Writes {mac: {ip: last_seen_unix_time}} to OUT_JSON (owned by UID) every couple
 of seconds. Exits on its own once GATEWAY disappears from IP_IFACE, i.e. when
 the hotspot stops, or if it never shows up within 90 s.
 
-Standard library only; no GTK, so it is cheap to run as root.
+Standard library only, so it is cheap to run as root.
 """
 
 import json
@@ -73,12 +73,35 @@ def has_address(iface, address):
         return False
 
 
-def write_json(path: Path, data, uid: int):
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data))
-    os.chown(tmp, uid, -1)
-    os.chmod(tmp, 0o600)
+def write_file(path: Path, text: str, uid=None, mode=0o600):
+    """Replace path with text, safely although its directory belongs to the user.
+
+    We run as root in a directory the user can write to, so never follow a
+    symlink planted there: the temp file is created fresh (O_EXCL, O_NOFOLLOW)
+    and its owner/mode are set through the open descriptor. rename() replaces a
+    symlink at path itself rather than following it. Returns False if someone
+    raced us to the temp name; the caller just tries again later.
+    """
+    tmp = path.with_name(f".{path.name}.tmp")
+    try:
+        tmp.unlink()
+    except FileNotFoundError:
+        pass
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
+    except OSError:
+        return False
+    with os.fdopen(fd, "w") as f:
+        if uid is not None:
+            os.fchown(f.fileno(), uid, -1)
+        os.fchmod(f.fileno(), mode)  # not subject to umask
+        f.write(text)
     tmp.replace(path)
+    return True
+
+
+def write_json(path: Path, data, uid: int):
+    return write_file(path, json.dumps(data), uid=uid, mode=0o600)
 
 
 def take_over(pid_path: Path):
@@ -89,7 +112,7 @@ def take_over(pid_path: Path):
             os.kill(old, signal.SIGTERM)
     except (OSError, ValueError):
         pass
-    pid_path.write_text(str(os.getpid()))
+    write_file(pid_path, str(os.getpid()), mode=0o644)  # the app reads it to show status
 
 
 def main():
@@ -132,8 +155,9 @@ def main():
                 cutoff = time.time() - FORGET_SECONDS
                 seen = {m: kept for m, ips in seen.items()
                         if (kept := {ip: t for ip, t in ips.items() if t >= cutoff})}
-                write_json(out_path, seen, uid)
-                last_write, dirty = now, False
+                last_write = now
+                if write_json(out_path, seen, uid):
+                    dirty = False
     finally:
         try:
             if pid_path.read_text() == str(os.getpid()):  # not replaced by a newer helper
