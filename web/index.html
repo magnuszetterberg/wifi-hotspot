@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Wi-Fi Hotspot</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-text">
+    <div class="topbar-title">
+      <h1>Wi-Fi Hotspot</h1>
+      <span id="host" class="dim"></span>
+      <button id="logout" type="button" class="link" hidden>Log out</button>
+    </div>
+    <p id="summary" class="summary" aria-live="polite" hidden></p>
+  </div>
+  <button id="hotspot-button" type="button" class="power" hidden>
+    <span class="spinner" id="spinner" hidden></span>
+    <span id="hotspot-label"></span>
+  </button>
+</header>
+
+<div id="offline-banner" class="banner error" role="alert" hidden><span id="offline-text"></span></div>
+<div id="error-banner" class="banner error" role="alert" hidden><span id="error-text"></span></div>
+<div id="fw-banner" class="banner" hidden>
+  <span>Firewall rules from an earlier hotspot session are still open</span>
+  <button id="fw-cleanup" type="button">Remove</button>
+</div>
+
+<main id="login" hidden>
+  <form id="login-form" class="card login">
+    <h2>Log in</h2>
+    <p class="dim">The password is shown in the terminal where the server was started.</p>
+    <label for="login-password">Password</label>
+    <input type="password" id="login-password" autocomplete="current-password" required>
+    <p id="login-error" class="error-text" role="alert" hidden></p>
+    <button type="submit" class="suggested">Log in</button>
+  </form>
+</main>
+
+<main id="app" hidden>
+
+  <section class="status" id="status" aria-label="Status" hidden>
+    <div class="card" id="status-card" hidden>
+      <div class="row" id="addr-row">
+        <span class="text">
+          <span class="title">Clients reach the hotspot machine at</span>
+          <span class="subtitle" id="addr-text"></span>
+        </span>
+        <button type="button" class="icon-button" id="addr-copy" data-icon="copy" title="Copy address"></button>
+      </div>
+      <div class="row" id="lan-status-row" hidden>
+        <span class="row-icon" data-icon="wired"></span>
+        <span class="text">
+          <span class="title">LAN port</span>
+          <span class="subtitle" id="lan-status"></span>
+        </span>
+      </div>
+    </div>
+    <p id="disconnect-note" class="note" hidden></p>
+  </section>
+
+  <div class="tabs" role="tablist" aria-label="Sections">
+    <button type="button" role="tab" id="tab-clients" aria-controls="panel-clients" aria-selected="false" tabindex="-1">Clients <span class="badge" id="client-count" hidden></span></button>
+    <button type="button" role="tab" id="tab-network" aria-controls="panel-network" aria-selected="false" tabindex="-1">Network</button>
+    <button type="button" role="tab" id="tab-lan" aria-controls="panel-lan" aria-selected="false" tabindex="-1">LAN port</button>
+    <button type="button" role="tab" id="tab-addressing" aria-controls="panel-addressing" aria-selected="false" tabindex="-1">Addressing</button>
+    <button type="button" role="tab" id="tab-reservations" aria-controls="panel-reservations" aria-selected="false" tabindex="-1">Reservations</button>
+    <button type="button" role="tab" id="tab-admin" aria-controls="panel-admin" aria-selected="false" tabindex="-1">Admin</button>
+  </div>
+  <p class="note locked-note" id="locked-note" hidden>Disable the hotspot to change these settings.</p>
+
+  <section class="panel" role="tabpanel" id="panel-clients" aria-labelledby="tab-clients" hidden>
+    <div class="section-head">
+      <p class="desc" id="clients-desc"></p>
+      <button type="button" id="scan">Probe now</button>
+    </div>
+    <div class="card">
+      <div id="client-list"></div>
+      <div class="row dim" id="clients-empty"></div>
+    </div>
+  </section>
+
+  <section class="settings panel" role="tabpanel" id="panel-network" aria-labelledby="tab-network" hidden>
+    <div class="card">
+      <div class="row field">
+        <label class="text" for="iface"><span class="title">Wi-Fi interface</span></label>
+        <select id="iface"></select>
+      </div>
+      <div class="row field">
+        <label class="text" for="ssid"><span class="title">Network name (SSID)</span></label>
+        <input type="text" id="ssid" maxlength="32" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="row field">
+        <label class="text" for="security"><span class="title">Security</span></label>
+        <select id="security"></select>
+      </div>
+      <div class="row field" id="password-row">
+        <label class="text" for="password"><span class="title">Password</span></label>
+        <span class="with-buttons">
+          <input type="password" id="password" maxlength="63" autocomplete="off" spellcheck="false">
+          <button type="button" class="icon-button" id="password-show" data-icon="eye" title="Show password" aria-pressed="false"></button>
+          <button type="button" class="icon-button" id="password-new" data-icon="refresh" title="Generate a new password"></button>
+        </span>
+      </div>
+      <div class="row field">
+        <label class="text" for="channel">
+          <span class="title">Channel</span>
+          <span class="subtitle">2.4 GHz (most laptop cards can’t host an AP on 5 GHz)</span>
+        </label>
+        <select id="channel"></select>
+      </div>
+    </div>
+  </section>
+
+  <section class="settings panel" role="tabpanel" id="panel-lan" aria-labelledby="tab-lan" hidden>
+    <p class="desc">Devices plugged into the Ethernet port join the same network as Wi-Fi clients. Use a switch to connect several.</p>
+    <div class="card">
+      <label class="row">
+        <span class="text"><span class="title">Share the hotspot on Ethernet</span></span>
+        <input type="checkbox" role="switch" class="switch" id="lan-enabled">
+      </label>
+      <div class="row field" id="lan-adapter-row">
+        <label class="text" for="lan-adapter">
+          <span class="title">Adapter</span>
+          <span class="subtitle" id="lan-adapter-state"></span>
+        </label>
+        <select id="lan-adapter"></select>
+      </div>
+    </div>
+  </section>
+
+  <section class="settings panel" role="tabpanel" id="panel-addressing" aria-labelledby="tab-addressing" hidden>
+    <p class="desc">The hotspot machine is the gateway and DNS server; clients get addresses by DHCP.</p>
+    <div class="card">
+      <div class="row field">
+        <label class="text" for="preset"><span class="title">Subnet preset</span></label>
+        <select id="preset"></select>
+      </div>
+      <div class="row field">
+        <label class="text" for="gateway"><span class="title">Gateway address (hotspot machine)</span></label>
+        <input type="text" id="gateway" inputmode="decimal" maxlength="32" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="row field">
+        <label class="text" for="prefix">
+          <span class="title">Prefix length</span>
+          <span class="subtitle" id="subnet-info"></span>
+        </label>
+        <input type="number" id="prefix" step="1">
+      </div>
+      <div class="row field">
+        <label class="text" for="dhcp-start"><span class="title">DHCP range start</span></label>
+        <input type="text" id="dhcp-start" inputmode="decimal" maxlength="32" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="row field">
+        <label class="text" for="dhcp-end"><span class="title">DHCP range end</span></label>
+        <input type="text" id="dhcp-end" inputmode="decimal" maxlength="32" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="row field">
+        <label class="text" for="lease"><span class="title">Lease time (minutes)</span></label>
+        <input type="number" id="lease" step="1">
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" role="tabpanel" id="panel-reservations" aria-labelledby="tab-reservations" hidden>
+    <div class="section-head">
+      <p class="desc">Devices with these MAC addresses always get the same IP by DHCP. The pin button on a connected client reserves its address.</p>
+      <button type="button" id="res-add">Add reservation</button>
+    </div>
+    <div class="card">
+      <div class="row" id="res-notice" hidden>
+        <span class="row-icon" id="res-notice-icon"></span>
+        <span class="text">
+          <span class="title" id="res-notice-title"></span>
+          <span class="subtitle" id="res-notice-text"></span>
+        </span>
+      </div>
+      <div id="res-list"></div>
+      <div class="row dim" id="res-empty">No reserved addresses</div>
+    </div>
+  </section>
+
+  <section class="settings panel" role="tabpanel" id="panel-admin" aria-labelledby="tab-admin" hidden>
+    <p class="desc">These ask for the admin password once when the hotspot starts. The prompt appears on the hotspot machine’s own screen.</p>
+    <div class="card">
+      <label class="row" id="firewall-row">
+        <span class="text">
+          <span class="title">Open ufw for hotspot clients</span>
+          <span class="subtitle">Allows DHCP and all traffic from the hotspot subnet. Removed when the hotspot stops (asks again).</span>
+        </span>
+        <input type="checkbox" role="switch" class="switch" id="open-firewall">
+      </label>
+      <label class="row">
+        <span class="text">
+          <span class="title">Detect static IPs outside the subnet</span>
+          <span class="subtitle">A small root helper (sniffer.py) watches client traffic for the addresses they use. Read-only; it exits when the hotspot stops.</span>
+        </span>
+        <input type="checkbox" role="switch" class="switch" id="detect-static">
+      </label>
+    </div>
+  </section>
+</main>
+
+<dialog id="res-dialog" aria-labelledby="res-heading">
+  <form id="res-form" novalidate>
+    <h2 id="res-heading"></h2>
+    <p class="dim">The device gets this IP whenever it asks for one by DHCP. If it already has another address, it switches when it reconnects or renews its lease. Devices with a manually set IP ignore this.</p>
+    <div id="res-device-field">
+      <label for="res-device">Connected device</label>
+      <select id="res-device"></select>
+    </div>
+    <label for="res-mac">MAC address</label>
+    <input type="text" id="res-mac" maxlength="32" autocomplete="off" spellcheck="false" placeholder="aa:bb:cc:dd:ee:ff">
+    <label for="res-ip" id="res-ip-label">IP address</label>
+    <input type="text" id="res-ip" inputmode="decimal" maxlength="32" autocomplete="off" spellcheck="false">
+    <label for="res-name">Name (optional)</label>
+    <input type="text" id="res-name" maxlength="64" autocomplete="off">
+    <p id="res-error" class="error-text" role="alert" hidden></p>
+    <div class="dialog-buttons">
+      <button type="button" id="res-cancel">Cancel</button>
+      <button type="submit" id="res-save" class="suggested">Reserve</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="alert-dialog" aria-labelledby="alert-heading">
+  <form method="dialog">
+    <h2 id="alert-heading"></h2>
+    <p id="alert-body" class="pre"></p>
+    <pre id="alert-commands" hidden></pre>
+    <div class="dialog-buttons"><button class="suggested">OK</button></div>
+  </form>
+</dialog>
+
+<div id="toasts" role="status"></div>
+<noscript><p class="note">This page needs JavaScript.</p></noscript>
+</body>
+</html>

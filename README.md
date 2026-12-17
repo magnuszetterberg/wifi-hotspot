@@ -1,18 +1,49 @@
 # wifi-hotspot
 
-A small GTK4/libadwaita panel for turning the laptop's Wi-Fi card into an access
-point for local debugging, through NetworkManager.
+Turn a Linux laptop's Wi-Fi card into an access point for local debugging, and
+control it from a browser on any machine: Linux, Windows, macOS or a phone.
+
+The hotspot itself runs on Linux, through NetworkManager. Other machines only
+need a browser.
+
+## Running it
+
+On the Linux machine, from a terminal in your desktop session:
 
 ```sh
 ./hotspot.py
 ```
 
-Needs: `python-gobject`, `gtk4`, `libadwaita`, NetworkManager (with `dnsmasq`), `iw`, `iproute2`.
+It prints the addresses to open and the login password. Options:
+
+| Option | |
+|---|---|
+| `--host ADDR` | Address to listen on. Default: all. `127.0.0.1` allows this machine only. |
+| `--port N` | Default 7420. |
+| `--cert FILE --key FILE` | Serve HTTPS with your own certificate (PEM). |
+| `--reset-password` | Generate a new login password. |
+
+Needs: Python 3.10+, NetworkManager (with `dnsmasq`), `iw`, `iproute2`, and `pkexec` with a
+polkit agent (desktop environments have one). No Python packages.
 Optional: `ufw` (firewall rules are opened/closed via `pkexec`).
+
+### Opening it from another machine
+
+- **Firewall:** if ufw is active, allow the page's port: `sudo ufw allow 7420/tcp`.
+- **Admin password prompts appear on the Linux machine's screen**, not in the browser.
+  Someone has to be there to answer them when the hotspot starts with admin features
+  on, and when it stops and its firewall rules are removed. If nobody does within 5 minutes, the
+  hotspot still starts, without those features.
+- **You may lose the page when the hotspot starts.** With a single Wi-Fi card the laptop
+  leaves its current network. Reach it over Ethernet, or join the hotspot and open
+  `http://<gateway address>:7420/` (with the default subnet, `http://10.42.0.1:7420/`).
+- **Security:** anyone with the login password can control the hotspot and read its Wi-Fi
+  password. Plain HTTP sends both unencrypted, so use `--cert`/`--key` on networks you
+  don't trust. The login password is in `~/.config/wifi-hotspot/web-password` (mode 600).
 
 ## What it does
 
-- Manages NetworkManager profiles that are recreated from the form each time you
+- Manages NetworkManager profiles that are recreated from the settings each time you
   start the hotspot:
   - Wi-Fi only: `debug-ap` (mode `ap`, `ipv4.method shared`, autoconnect off).
   - With the LAN port on: a bridge `debug-br` (`hotspotbr0`, `ipv4.method shared`)
@@ -25,7 +56,7 @@ Optional: `ufw` (firewall rules are opened/closed via `pkexec`).
   prefix length, DHCP range, lease time.
 - If ufw is active, it can allow DHCP (udp/67) and all traffic from the hotspot
   subnet on the interface (plus forwarding within the bridge) while the hotspot runs, and remove the rules on stop.
-  Leftover rules (e.g. hotspot stopped outside the app) show a banner to remove them.
+  Leftover rules (e.g. hotspot stopped some other way) show a banner to remove them.
 - Lists connected clients, not just DHCP leases:
   - Wi-Fi: every associated station (`iw station dump`), with signal and connected time.
   - Wired: MACs the bridge learned on the Ethernet port.
@@ -39,8 +70,8 @@ Optional: `ufw` (firewall rules are opened/closed via `pkexec`).
     `$XDG_RUNTIME_DIR/wifi-hotspot-seen.json`, and exits by itself when the
     hotspot's gateway address goes away.
 
-- Reserved addresses: fixed DHCP IPs per MAC address. Add them with the `+`
-  button, or with the pin button on a connected client, which proposes its
+- Reserved addresses: fixed DHCP IPs per MAC address. Add them with
+  "Add reservation" (pick a connected device or type a MAC address), or with the pin button on a connected client, which proposes its
   current IP.
   - How: NetworkManager starts the hotspot's dnsmasq with
     `--conf-dir=/etc/NetworkManager/dnsmasq-shared.d`. A one-time setup, run in
@@ -58,7 +89,8 @@ Optional: `ufw` (firewall rules are opened/closed via `pkexec`).
     Remove both together: dnsmasq won't start if the conf points at a missing
     directory. The app repairs that case on start.
 
-Settings live in `~/.config/wifi-hotspot/config.json` (mode 600, includes the password).
+Settings are saved as you edit them, so every open browser shows the same. They live in
+`~/.config/wifi-hotspot/config.json` (mode 600, includes the Wi-Fi password).
 
 ## Notes
 
@@ -68,4 +100,11 @@ Settings live in `~/.config/wifi-hotspot/config.json` (mode 600, includes the pa
   hence 2.4 GHz only.
 - Servers you want to reach from clients must listen on `0.0.0.0` or the gateway
   address, not `localhost`.
-- Closing the window leaves the hotspot running; reopen the app to stop it.
+- Closing the page or stopping `hotspot.py` leaves the hotspot running; start it again to stop the hotspot.
+
+## Code
+
+- `hotspot.py`: web server, login and JSON API.
+- `core.py`: everything that touches the system.
+- `web/`: the page. Plain HTML, CSS and JavaScript, no build step, nothing loaded from the internet.
+- `sniffer.py`: the optional root helper.
