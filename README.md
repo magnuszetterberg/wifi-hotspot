@@ -6,6 +6,27 @@ control it from a browser on any machine: Linux, Windows, macOS or a phone.
 The hotspot itself runs on Linux, through NetworkManager. Other machines only
 need a browser.
 
+![The Clients tab with the hotspot on: five connected devices with their IP and MAC addresses, and a Disable hotspot button at the top right](docs/screenshots/clients.png)
+
+<details>
+<summary>More screenshots</summary>
+
+**Settings, with the hotspot off**
+
+![The Network tab: Wi-Fi interface, network name, security, password and channel](docs/screenshots/network.png)
+
+**Reserving an address for a connected device**
+
+![The Reserve an address dialog, with a dropdown of connected devices that fills in the MAC and IP address](docs/screenshots/reserve.png)
+
+**On a phone, in dark mode**
+
+<img src="docs/screenshots/phone.png" width="320" alt="The Clients tab on a phone-width screen in dark mode">
+
+</details>
+
+The devices and networks in the screenshots are made up.
+
 ## Running it
 
 On the Linux machine, from a terminal in your desktop session:
