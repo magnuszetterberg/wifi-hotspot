@@ -35,7 +35,10 @@ On the Linux machine, from a terminal in your desktop session:
 ./hotspot.py
 ```
 
-It prints the addresses to open and the login password. Options:
+It prints the addresses to open and the login password. Run it as your normal user:
+it refuses to start with `sudo`, and asks for the admin password itself when needed.
+
+Options:
 
 | Option | |
 |---|---|
@@ -44,9 +47,20 @@ It prints the addresses to open and the login password. Options:
 | `--cert FILE --key FILE` | Serve HTTPS with your own certificate (PEM). |
 | `--reset-password` | Generate a new login password. |
 
-Needs: Python 3.10+, NetworkManager (with `dnsmasq`), `iw`, `iproute2`, and `pkexec` with a
-polkit agent (desktop environments have one). No Python packages.
-Optional: `ufw` (firewall rules are opened/closed via `pkexec`).
+### Required packages
+
+Most desktop systems have the majority of these already. There are no Python packages to install.
+
+| System | Install |
+|---|---|
+| Ubuntu, Debian | `sudo apt install python3 network-manager wpasupplicant dnsmasq-base iw iproute2 pkexec` |
+| Fedora | `sudo dnf install python3 NetworkManager NetworkManager-wifi dnsmasq iw iproute polkit` |
+| Arch | `sudo pacman -S --needed python networkmanager dnsmasq iw iproute2 polkit` |
+
+- Python must be 3.10 or newer.
+- NetworkManager must be the service that manages your Wi-Fi.
+- `pkexec` needs a polkit agent to show its password prompt. Desktop environments have one.
+- Optional: `ufw`. If it's active, the app can open the firewall for hotspot clients.
 
 ### Opening it from another machine
 

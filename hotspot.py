@@ -745,6 +745,11 @@ def main():
     args = parser.parse_args()
     if bool(args.cert) != bool(args.key):
         parser.error("--cert and --key go together")
+    if os.geteuid() == 0:
+        # As root, settings would end up in root's home and reservations owned by root.
+        sys.exit("Don't run this with sudo or as root. Start it as your normal user:\n"
+                 "  ./hotspot.py\n"
+                 "It asks for the admin password itself when it needs it.")
 
     password = load_password(reset=args.reset_password)
     hotspot = Hotspot()
