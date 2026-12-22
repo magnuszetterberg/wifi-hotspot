@@ -2,7 +2,10 @@
 
 Record the commands one device sends another, then send them yourself from a web
 page, so the sending device is no longer needed. Try it here on fake devices in
-containers, then use the same two scripts on real ones.
+containers.
+
+For real devices, use the Traffic tab of the hotspot page instead: it does all of this
+without a terminal. See [Recording traffic](../README.md#recording-traffic).
 
 ## Try it
 
@@ -64,7 +67,7 @@ Ranges work too, like `to:10.77.0.0/24`, and a `-` in front leaves the address o
 
 The capture container uses the host's network, so it needs regular (not rootless) Docker.
 
-## With real devices
+## With real devices, without the Traffic tab
 
 This part needs the Linux machine that runs the hotspot.
 
@@ -108,13 +111,13 @@ then do it within a few seconds.
 Leave about 15 seconds between actions, and repeat each one a couple of times. Then:
 
 ```sh
-./lab/report.py                          # summary: who talks to whom, and what happened around each note
-./lab/report.py "to:10.42.0.50 -ping"    # the same, filtered
-./lab/report.py --full "path:/api/power" # whole requests and answers
+./report.py                          # summary: who talks to whom, and what happened around each note
+./report.py "to:10.42.0.50 -ping"    # the same, filtered
+./report.py --full "path:/api/power" # whole requests and answers
 ```
 
 For the containers, run it inside the replay one:
-`docker compose exec replay python /app/lab/report.py --log /data/traffic.jsonl`.
+`docker compose exec replay python /app/report.py --log /data/traffic.jsonl`.
 
 The report is short enough to give to an AI assistant such as Claude, or to let Claude Code
 run itself. It can contain passwords and tokens from the recording, so read it before

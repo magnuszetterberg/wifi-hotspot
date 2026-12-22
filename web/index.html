@@ -8,6 +8,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 <script src="app.js" defer></script>
+<script src="traffic.js" defer></script>
 </head>
 <body>
 
@@ -68,6 +69,7 @@
 
   <div class="tabs" role="tablist" aria-label="Sections">
     <button type="button" role="tab" id="tab-clients" aria-controls="panel-clients" aria-selected="false" tabindex="-1">Clients <span class="badge" id="client-count" hidden></span></button>
+    <button type="button" role="tab" id="tab-traffic" aria-controls="panel-traffic" aria-selected="false" tabindex="-1">Traffic</button>
     <button type="button" role="tab" id="tab-network" aria-controls="panel-network" aria-selected="false" tabindex="-1">Network</button>
     <button type="button" role="tab" id="tab-lan" aria-controls="panel-lan" aria-selected="false" tabindex="-1">LAN port</button>
     <button type="button" role="tab" id="tab-addressing" aria-controls="panel-addressing" aria-selected="false" tabindex="-1">Addressing</button>
@@ -84,6 +86,67 @@
     <div class="card">
       <div id="client-list"></div>
       <div class="row dim" id="clients-empty"></div>
+    </div>
+  </section>
+
+  <section class="panel" role="tabpanel" id="panel-traffic" aria-labelledby="tab-traffic" hidden>
+    <p class="desc">Record what devices say to each other, find the request behind a button press, and send it yourself.</p>
+    <div class="card">
+      <div class="row field" id="rec-device-row">
+        <label class="text" for="rec-device"><span class="title">Record traffic of</span></label>
+        <select id="rec-device"></select>
+      </div>
+      <div class="row field" id="rec-peer-row" hidden>
+        <label class="text" for="rec-peer"><span class="title">Exchanged with</span></label>
+        <select id="rec-peer"></select>
+      </div>
+      <div class="row" id="rec-wifi-warning" hidden>
+        <span class="row-icon" data-icon="warning"></span>
+        <span class="text">
+          <span class="title">Traffic between two Wi-Fi devices usually can’t be recorded</span>
+          <span class="subtitle">The Wi-Fi card passes it on by itself. Connect one of them by cable, through the LAN port.</span>
+        </span>
+      </div>
+      <div class="row">
+        <span class="text">
+          <span class="title" id="rec-state" role="status"></span>
+          <span class="subtitle" id="rec-detail"></span>
+        </span>
+        <button type="button" id="rec-button" class="suggested"></button>
+      </div>
+    </div>
+
+    <div id="rec-view" hidden>
+      <div class="rec-pick">
+        <label for="rec-name">Recording</label>
+        <select id="rec-name"></select>
+        <button type="button" id="rec-report">Summary</button>
+        <button type="button" id="rec-delete">Delete</button>
+      </div>
+      <form id="note-form" class="inline-form">
+        <input type="text" id="note" aria-label="Note" maxlength="200" placeholder="Note what you do next, for example: pressed ON" autocomplete="off">
+        <button>Add note</button>
+      </form>
+      <details id="notes-box" hidden><summary>Notes (<span id="note-count">0</span>)</summary><ul id="notes"></ul></details>
+      <form id="filter-form" class="inline-form" role="search">
+        <input type="search" id="filter" aria-label="Filter requests" maxlength="2000" placeholder="Filter, for example: method:POST -ping" autocomplete="off" spellcheck="false">
+      </form>
+      <p id="filter-error" class="error-text" role="alert" hidden></p>
+      <details><summary>What you can type in the filter</summary><dl id="syntax"></dl></details>
+      <div class="rec-pick">
+        <button type="button" id="mark">Show only from now on</button>
+        <span id="marked" hidden>
+          Since <span id="mark-time"></span>:
+          <select id="mark-mode" aria-label="What to show since then">
+            <option value="new_after">never seen before</option>
+            <option value="seen_after">everything sent</option>
+          </select>
+          <button type="button" id="unmark" class="link">Show all times</button>
+        </span>
+      </div>
+      <p class="desc" id="request-intro"></p>
+      <ul id="request-list"></ul>
+      <p class="note" id="rec-folder"></p>
     </div>
   </section>
 
@@ -227,6 +290,15 @@
       <button type="button" id="res-cancel">Cancel</button>
       <button type="submit" id="res-save" class="suggested">Reserve</button>
     </div>
+  </form>
+</dialog>
+
+<dialog id="report-dialog" aria-labelledby="report-heading">
+  <form method="dialog">
+    <h2 id="report-heading">Summary</h2>
+    <p class="dim">Follows the filter. It can contain passwords from the recording, so read it before sharing it.</p>
+    <pre id="report-text" tabindex="0"></pre>
+    <div class="dialog-buttons"><button class="suggested">Close</button></div>
   </form>
 </dialog>
 

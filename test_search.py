@@ -1,4 +1,4 @@
-"""python3 lab/test_search.py"""
+"""python3 test_search.py"""
 
 import unittest
 

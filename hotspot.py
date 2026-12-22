@@ -8,7 +8,7 @@ Serves the page in web/ and a small JSON API on top of core.py. Standard
 library only. Logging in needs the password stored in
 ~/.config/wifi-hotspot/web-password (generated on first run, printed at start).
 
-Admin steps (firewall, reservation setup, the sniffer helper) still go through
+Admin steps (firewall, reservation setup, the sniffer helper, recording) go through
 pkexec, so their password prompt appears on this machine's desktop: run the
 server from your desktop session.
 """
@@ -26,6 +26,7 @@ import ipaddress  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
 import secrets  # noqa: E402
+import shutil  # noqa: E402
 import socket  # noqa: E402
 import ssl  # noqa: E402
 import threading  # noqa: E402
@@ -38,6 +39,8 @@ from pathlib import Path  # noqa: E402
 from urllib.parse import parse_qs, unquote, urlsplit  # noqa: E402
 
 import core  # noqa: E402
+import recordings  # noqa: E402
+import search  # noqa: E402
 from core import (  # noqa: E402
     AP_PROFILE, BRIDGE_PROFILE, CHANNELS, DHCP_CONF, HOSTS_DIR, LAN_PROFILE, LEASE_RANGE,
     PREFIX_RANGE, PRESETS, REFRESH_SECONDS, SECURITY, SEEN_FILE, SWEEP_SECONDS, CommandError,
@@ -61,6 +64,7 @@ STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/index.html": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/traffic.js": ("traffic.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/icon.svg": ("icon.svg", "image/svg+xml"),
 }
@@ -105,6 +109,9 @@ class Hotspot:
         self.last_request = time.monotonic()
         self.has_ufw = ufw_active()
         self.host = socket.gethostname()
+        self.port = DEFAULT_PORT  # of the control page
+        self.recorder = recordings.Recorder(self.alert)
+        self.opened = {}          # name -> Recording being looked at
 
     # ---- events: toasts and alerts every open browser shows ---------------
 
@@ -172,6 +179,10 @@ class Hotspot:
             with self.lock:
                 if not self.busy:
                     self.snapshot = snap
+            if not snap.get("active") and not snap.get("error") and self.recorder.status():
+                # Without a LAN port it would go on recording the normal Wi-Fi network.
+                self.recorder.stop()
+                self.toast("The hotspot is off, so the recording was stopped")
         finally:
             self.refresh_lock.release()
 
@@ -212,7 +223,7 @@ class Hotspot:
         while True:
             self.wake.wait(REFRESH_SECONDS)
             self.wake.clear()
-            if time.monotonic() - self.last_request < IDLE_SECONDS:
+            if time.monotonic() - self.last_request < IDLE_SECONDS or self.recorder.status():
                 self.refresh()
 
     def is_active(self):
@@ -289,6 +300,8 @@ class Hotspot:
             "clients": snap.get("clients", []),
             "reservations": reservations,
             "res_net": str(net) if net else None,
+            "recording": self.recorder.status(),
+            "recordings": recordings.list_recordings(),
             "res_notice": self.reservation_notice(cfg, active, snap.get("res_pending")),
             "options": {
                 "presets": [{"label": label, "gateway": g, "prefix": p} for label, g, p in PRESETS],
@@ -391,6 +404,7 @@ class Hotspot:
             self.begin("Stopping…")
 
         def work():
+            self.recorder.stop()
             deactivate()
             if load_state().get("ufw_rules"):
                 self.set_busy(self.password_prompt_message())
@@ -419,6 +433,53 @@ class Hotspot:
     def scan(self):
         self.last_sweep = 0.0
         self.wake.set()
+
+    # ---- traffic recordings -------------------------------------------------
+
+    def start_recording(self, devices):
+        try:
+            devices = [str(ipaddress.IPv4Address(d)) for d in devices]
+        except ValueError:
+            raise ApiError(400, "Choose devices by their IPv4 address.")
+        if len(devices) > 2 or len(set(devices)) < len(devices):
+            raise ApiError(400, "Choose at most two devices, and different ones.")
+        with self.lock:
+            if self.busy:
+                raise busy_error(self.busy)
+            if not self.is_active():
+                raise ApiError(409, "Enable the hotspot first.")
+            cfg = self.cfg
+        # Leave this page out: it polls all the time, and its login password would be recorded.
+        self.recorder.start(cfg.ip_iface, devices, f"{cfg.gateway.strip()}:{self.port}")
+
+    def recording(self, name) -> recordings.Recording:
+        path = recordings.log_path(name)
+        with self.lock:
+            opened = self.opened.pop(name, None) or recordings.Recording(path)
+            self.opened[name] = opened  # last used comes last
+            while len(self.opened) > 2:
+                del self.opened[next(iter(self.opened))]
+        return opened
+
+    def send_recorded(self, name, key):
+        entry = self.recording(name).update().get(key)
+        if not entry:
+            raise ApiError(404, "That request is no longer in the recording.")
+        if entry["pushed"]:
+            raise ApiError(400, "This was sent over a connection the device had opened itself, "
+                                "so it can't be sent again.")
+        try:
+            return search.readable(recordings.send(entry))
+        except OSError as e:
+            raise ApiError(502, f"Couldn't reach {entry['dst']}:{entry['port']}: {e}")
+
+    def delete_recording(self, name):
+        folder = recordings.log_path(name).parent
+        if (self.recorder.status() or {}).get("name") == name:
+            raise ApiError(409, "Stop the recording first.")
+        with self.lock:
+            self.opened.pop(name, None)
+        shutil.rmtree(folder)
 
     # ---- reserved addresses -------------------------------------------------
 
@@ -703,6 +764,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if (method, path) == ("POST", "/api/scan"):
             hs.scan()
             return reply(status=202)
+        if path == "/api/recordings" or path.startswith("/api/recordings/"):
+            return self.route_recordings(method, path.split("/")[3:], query, body, text, reply)
         if (method, path) == ("POST", "/api/reservations/suggest"):
             return self.send_json(200, hs.suggest(text("prefer").strip(), normalize_mac(text("mac"))))
         if (method, path) == ("POST", "/api/reservations"):
@@ -715,6 +778,41 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not mac:
                 raise ApiError(400, "Not a MAC address.")
             return reply(hs.remove_reservation(mac))
+        raise ApiError(404, "Not found")
+
+    def route_recordings(self, method, parts, query, body, text, reply):
+        """/api/recordings[/stop | /syntax | /NAME[/requests | /notes | /report | /send]]"""
+        hs = self.hotspot
+        args = {k: v[0] for k, v in parse_qs(query).items()}
+        name = parts[0] if parts else ""
+        match method, *parts:
+            case ["POST"]:
+                devices = body.get("devices", [])
+                if not isinstance(devices, list) or not all(isinstance(d, str) for d in devices):
+                    raise ApiError(400, "“devices” must be a list of addresses.")
+                hs.start_recording(devices)
+                return reply(status=202)
+            case ["POST", "stop"]:
+                hs.recorder.stop()
+                return reply()
+            case ["GET", "syntax"]:
+                return self.send_json(200, search.SYNTAX)
+            case ["DELETE", _]:
+                hs.delete_recording(name)
+                return reply({"toast": "Recording deleted"})
+            case ["GET", _, "requests"]:
+                found = hs.recording(name).search(
+                    args.get("q", ""), float(args.get("seen_after", 0)), float(args.get("new_after", 0)))
+                path = recordings.log_path(name)
+                return self.send_json(200, {**found, "now": time.time(), "folder": str(path.parent),
+                                            "notes": recordings.load_notes(path)[::-1]})
+            case ["POST", _, "notes"]:
+                recordings.add_note(recordings.log_path(name), text("text"))
+                return self.send_json(200, {"ok": True})
+            case ["GET", _, "report"]:
+                return self.send_json(200, {"text": recordings.report(name, args.get("q", ""))})
+            case ["POST", _, "send"]:
+                return self.send_json(200, {"response": hs.send_recorded(name, text("id"))})
         raise ApiError(404, "Not found")
 
 
@@ -759,6 +857,7 @@ def main():
         httpd = Server((args.host, args.port), handler)
     except OSError as e:
         sys.exit(f"Can't listen on {args.host}:{args.port}: {e}")
+    hotspot.port = args.port
     if args.cert:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(args.cert, args.key)
@@ -778,13 +877,14 @@ def main():
               f"`sudo ufw allow {args.port}/tcp` (hotspot clients can reach it while it runs).")
     if not args.cert:
         print("Tip: the password travels unencrypted over plain HTTP; use --cert/--key on shared networks.")
-    print("Stopping this server leaves the hotspot running. Ctrl+C to quit.")
+    print("Stopping this server leaves the hotspot running, but ends a traffic recording. Ctrl+C to quit.")
     sys.stdout.flush()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        hotspot.recorder.stop()
         httpd.server_close()
 
 

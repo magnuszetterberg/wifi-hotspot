@@ -36,7 +36,8 @@ function createRow(r) {
   const meta = el('div', { className: 'meta' });
   const result = el('pre', { textContent: 'Not sent yet' });
   result.setAttribute('role', 'status');
-  const button = el('button', { type: 'button', textContent: 'Send' });
+  const button = el('button', { type: 'button', textContent: r.pushed ? 'Pushed' : 'Send', disabled: r.pushed });
+  if (r.pushed) button.title = 'Sent to the device over a connection it had opened itself, so it can’t be sent again';
   button.onclick = () => send(r.id, button, result);
   const hide = el('button', { type: 'button', className: 'link', textContent: 'Hide similar' });
   hide.onclick = () => addToFilter(`-${r.similar}`);

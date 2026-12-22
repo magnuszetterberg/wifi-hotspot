@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Summary of a recording in plain text, to find out which traffic matters.
 
-    ./lab/report.py [FILTER] [--full] [--log traffic.jsonl]
+    ./report.py [FILTER] [--full] [--log traffic.jsonl]
 
 Shows who talks to whom, the kinds of request from rarest to most common, and what
-happened around each note written on the replay page. FILTER is the same as on that
-page. --full prints the matching requests and answers instead. The output can
+happened around each note. FILTER is the same as in the Traffic tab and on the lab's
+replay page. The Traffic tab's Summary button shows this too. --full prints the matching requests and answers instead. The output can
 contain passwords, like the recording itself. Standard library only.
 """
 
@@ -16,7 +16,7 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-from replay import Recording, load_notes
+from recordings import Recording, load_notes
 from search import parse, readable
 
 BEFORE, AFTER = 3, 10  # seconds around a note that count as belonging to it

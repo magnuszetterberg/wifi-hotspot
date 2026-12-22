@@ -208,6 +208,38 @@ svg {
   stroke-linejoin: round;
 }
 
+/* ---- traffic ---- */
+
+[role=tab].recording::after {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--error);
+}
+/* The rows above the first visible one are hidden while recording. */
+#rec-device-row[hidden] + [hidden] + .row, #rec-device-row[hidden] + [hidden] + [hidden] + .row { border-top: 0; }
+#rec-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 24px; }
+#rec-view .desc, #rec-view .note { margin: 0 4px; overflow-wrap: anywhere; }
+.rec-pick, #marked { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.rec-pick select { flex: 1 1 14rem; width: auto; min-width: 0; }
+.inline-form { display: flex; gap: 8px; }
+.inline-form input { flex: 1; min-width: 0; }
+#request-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 0; padding: 0; list-style: none; }
+.request { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 12px 14px; }
+.request-top { display: flex; align-items: flex-start; gap: 12px; }
+.request-top button { flex: none; }
+.request-links { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: .87rem; }
+summary { cursor: pointer; font-size: .9rem; }
+#notes { margin: 6px 0 0; padding-left: 20px; }
+#syntax { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 8px 0 0; font-size: .9rem; }
+#syntax dt { font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+#syntax dd { margin: 0; }
+#report-dialog { width: min(900px, calc(100vw - 32px)); }
+#report-text { max-height: 60vh; overflow: auto; }
+
 /* ---- controls ---- */
 
 button, input, select { font: inherit; color: inherit; }
@@ -300,7 +332,7 @@ dialog {
 dialog::backdrop { background: rgb(0 0 0 / .45); }
 dialog form, #res-device-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 dialog p { overflow-wrap: anywhere; }
-dialog pre {
+dialog pre, .request pre {
   margin: 0;
   padding: 10px;
   border-radius: 8px;

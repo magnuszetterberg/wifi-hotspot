@@ -10,121 +10,21 @@ listens on this machine by default. Standard library only.
 """
 
 import argparse
-import base64
-import hashlib
 import http.server
-import ipaddress
 import json
-import os
-import socket
-import threading
+import sys
 import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from search import SYNTAX, parse, readable, similar
-
 HERE = Path(__file__).resolve().parent
-FIRST_BYTE_SECONDS = 5
-IDLE_SECONDS = 0.5
-MAX_ANSWER = 1024 * 1024
-MAX_SHOWN = 200     # requests on the page at once
-MAX_NOTE = 200
-MAX_PREVIEW = 4000  # characters of each request and answer shown
+sys.path.insert(0, str(HERE.parent))
+
+from recordings import MAX_NOTE, Recording, add_note, load_notes, send  # noqa: E402
+from search import SYNTAX, readable  # noqa: E402
+
 FILES = {"/": ("replay.html", "text/html; charset=utf-8"),
          "/replay.js": ("replay.js", "text/javascript; charset=utf-8")}
-
-
-class Recording:
-    """The different requests, to one device or all, in traffic.py's log, which may still be growing."""
-
-    def __init__(self, path: Path, device: str | None):
-        self.path, self.device = path, device
-        self.lock = threading.Lock()
-        self.position = 0
-        self.requests = {}  # id -> request, in the order first seen
-
-    def update(self) -> dict:
-        """Read what was added since last time and return all requests, as copies."""
-        with self.lock:
-            try:
-                with self.path.open("rb") as f:
-                    if f.seek(0, 2) < self.position:  # the log was replaced: start over
-                        self.position, self.requests = 0, {}
-                    f.seek(self.position)
-                    for line in f:
-                        if not line.endswith(b"\n"):
-                            break  # still being written
-                        self.position += len(line)
-                        self.add(json.loads(line))
-            except FileNotFoundError:
-                self.position, self.requests = 0, {}
-            return {key: {**r, "srcs": set(r["srcs"])} for key, r in self.requests.items()}
-
-    def add(self, event):
-        if self.device not in (None, event["dst"]) or not event["request"] or event["incomplete"]:
-            return
-        data = base64.b64decode(event["request"])
-        key = hashlib.sha256(f"{event['proto']} {event['dst']} {event['dport']} ".encode() + data).hexdigest()[:16]
-        entry = self.requests.setdefault(key, {
-            "id": key, "proto": event["proto"], "dst": event["dst"], "srcs": set(), "port": event["dport"], "summary": event["summary"],
-            "data": data, "text": readable(data), "similar": similar(data),
-            "first": event["time"], "count": 0, "times": []})
-        entry["count"] += 1
-        entry["srcs"].add(event["src"])
-        entry["last"] = event["time"]
-        entry["times"].append(event["time"])
-        entry["response"] = base64.b64decode(event["response"])
-
-    def search(self, query, seen_after=0.0, new_after=0.0) -> dict:
-        """What the page shows: newest first, at most MAX_SHOWN. ValueError for a bad query."""
-        match = parse(query)
-        everything = self.update()
-        found = [r for r in everything.values()
-                 if r["last"] >= seen_after and r["first"] >= new_after and match(r)]
-        found.sort(key=lambda r: r["first"], reverse=True)
-        return {"device": self.device, "total": len(everything), "matching": len(found), "requests": [
-            {**{k: r[k] for k in ("id", "proto", "dst", "port", "summary", "similar", "count", "last")},
-             "srcs": sorted(r["srcs"], key=ipaddress.IPv4Address),
-             "data": r["text"][:MAX_PREVIEW], "response": readable(r["response"])[:MAX_PREVIEW]}
-            for r in found[:MAX_SHOWN]]}
-
-
-def notes_file(log: Path) -> Path:
-    return log.with_name(f"{log.stem}-notes.jsonl")
-
-
-def add_note(log: Path, text: str):
-    fd = os.open(notes_file(log), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    with os.fdopen(fd, "a") as f:
-        f.write(json.dumps({"time": round(time.time(), 3), "text": text}) + "\n")
-
-
-def load_notes(log: Path) -> list:
-    try:
-        return [json.loads(line) for line in notes_file(log).read_text().splitlines()]
-    except FileNotFoundError:
-        return []
-
-
-def send(entry) -> bytes:
-    """Send the recorded bytes and return the answer (empty if none came)."""
-    answer = b""
-    if entry["proto"] == "udp":
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.connect((entry["dst"], entry["port"]))
-    else:
-        sock = socket.create_connection((entry["dst"], entry["port"]), timeout=FIRST_BYTE_SECONDS)
-    with sock:
-        sock.settimeout(FIRST_BYTE_SECONDS)
-        sock.sendall(entry["data"])
-        try:
-            while len(answer) < MAX_ANSWER and (chunk := sock.recv(65535)):
-                answer += chunk
-                sock.settimeout(IDLE_SECONDS)
-        except socket.timeout:
-            pass
-    return answer
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -169,19 +69,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path == "/api/notes":
             try:
                 length = min(int(self.headers.get("Content-Length") or 0), 4 * MAX_NOTE)
-                text = " ".join(self.rfile.read(length).decode().split())[:MAX_NOTE]
-            except ValueError:
-                text = ""
-            if not text:
-                return self.reply(400, {"error": "Write something in the note first."})
-            try:
-                add_note(self.recording.path, text)
+                add_note(self.recording.path, self.rfile.read(length).decode())
+            except ValueError as e:
+                return self.reply(400, {"error": str(e)})
             except OSError as e:
                 return self.reply(500, {"error": f"Couldn't save the note: {e}"})
             return self.reply(200, {"ok": True})
         prefix, _, key = self.path.rpartition("/")
         entry = self.recording.update().get(key) if prefix == "/api/send" else None
-        if not entry:
+        if not entry or entry["pushed"]:
             return self.reply(404, {"error": "No such recorded request."})
         try:
             answer = send(entry)

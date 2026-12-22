@@ -124,6 +124,32 @@ Most desktop systems have the majority of these already. There are no Python pac
     Remove both together: dnsmasq won't start if the conf points at a missing
     directory. The app repairs that case on start.
 
+### Recording traffic
+
+The **Traffic** tab records what devices say to each other, so you can find the request
+behind a button press and send it again from the page.
+
+1. With the hotspot on, choose what to record and press **Start recording**. It asks for the
+   admin password every time.
+2. Write a note such as "pressed ON", then press the button within a few seconds. Leave about
+   15 seconds between actions, and do each one a few times.
+3. **Summary** lists which requests appeared around each note. Or press **Hide similar** on
+   background traffic until the list is quiet. **What you can type in the filter** has the rest.
+4. **Send** sends a request again, byte for byte, over a new connection. It acts at once.
+
+- **Two Wi-Fi devices usually can't be recorded:** the Wi-Fi card passes their traffic on by
+  itself. Connect one of them by cable, through the LAN port.
+- **Sending again doesn't always work:** not with encrypted traffic (shown as TLS), a login,
+  counter or one-time token, or when the device opened the connection itself.
+- **Files:** each recording is a folder in `~/.local/share/wifi-hotspot/recordings`, with
+  `traffic.jsonl` (requests and answers), `raw.pcap` (every packet, for Wireshark) and
+  `traffic-notes.jsonl`. They can contain passwords. Only your user can read the folder, but
+  anyone with the login password can see the requests and send them.
+- Recording ends when the hotspot or `hotspot.py` stops, or when less than 1 GB of disk space is left.
+- This page's own traffic through the gateway address is left out.
+
+[lab/README.md](lab/README.md) has fake devices to try this on, and how to record without the page.
+
 Settings are saved as you edit them, so every open browser shows the same. They live in
 `~/.config/wifi-hotspot/config.json` (mode 600, includes the Wi-Fi password).
 
@@ -136,6 +162,7 @@ Settings are saved as you edit them, so every open browser shows the same. They 
 - Servers you want to reach from clients must listen on `0.0.0.0` or the gateway
   address, not `localhost`.
 - Closing the page or stopping `hotspot.py` leaves the hotspot running; start it again to stop the hotspot.
+  Stopping `hotspot.py` does end a traffic recording.
 
 ## Code
 
@@ -143,5 +170,8 @@ Settings are saved as you edit them, so every open browser shows the same. They 
 - `core.py`: everything that touches the system.
 - `web/`: the page. Plain HTML, CSS and JavaScript, no build step, nothing loaded from the internet.
 - `sniffer.py`: the optional root helper.
-- `traffic.py`: standalone recorder for what devices say to each other, not part of the page.
-- `lab/`: fake devices in containers to try it on, and a page that replays what it recorded. See [lab/README.md](lab/README.md).
+- `traffic.py`: records traffic. The Traffic tab runs it as root; it gives root up once it is listening.
+- `recordings.py`: starts `traffic.py`, reads recordings and sends requests again.
+- `search.py`: the filter language. Test it with `python3 test_search.py`.
+- `report.py`: the summary, also usable from a terminal.
+- `lab/`: fake devices in containers to try recording on, with a replay page of their own. See [lab/README.md](lab/README.md).

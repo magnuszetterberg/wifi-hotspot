@@ -265,6 +265,7 @@ function selectTab(name, remember = true) {
   }
   if (remember) history.replaceState(null, '', `#${name}`);
   if (st) updateLockedNote();
+  if (st && name === 'traffic') refreshTraffic();
 }
 
 const tabFromAddress = () => tabs.map(tabName).find((name) => `#${name}` === location.hash);
@@ -717,6 +718,8 @@ function render(status) {
   setText('client-count', String(st.clients.length));
   setText('clients-empty', st.active ? 'No clients connected yet' : 'Hotspot is off');
   $('scan').disabled = !st.active || busy;
+
+  renderTraffic(); // traffic.js
 }
 
 // ---- go --------------------------------------------------------------------------------
@@ -728,4 +731,4 @@ for (const el of document.querySelectorAll('[data-icon]')) {
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && st) schedulePoll(0); // background tabs are throttled
 });
-poll();
+document.addEventListener('DOMContentLoaded', poll); // traffic.js has loaded by then

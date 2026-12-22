@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Record what devices on the hotspot say to each other.
 
-    sudo ./traffic.py IFACE [DEVICE [DEVICE]] [--out traffic.jsonl]
+    sudo ./traffic.py IFACE [DEVICE [DEVICE]] [--out traffic.jsonl] [--raw raw.pcap]
+
+The Traffic tab of hotspot.py runs this for you; this is how to use it on its own.
 
 One DEVICE (an IPv4 address) records everything it says to anyone, including the
 internet. Two record only what they say to each other. None records everybody.
@@ -13,10 +15,12 @@ and never shows up here.
 
 Listens only; it never sends or changes traffic. Prints one line per exchange (what the
 connecting side sent, and the answer) and appends it to a JSON Lines file with
-the full bytes, which lab/replay.py can send again. The file can contain
-passwords, so it is only readable by you.
+the full bytes, which can be sent again. The file can contain passwords, so it is
+only readable by you.
 
-IPv4 TCP and UDP only; fragmented packets are skipped. Standard library only.
+Exchanges are IPv4 TCP and UDP only, and skip fragmented packets. --raw also saves every
+packet as it was, for Wireshark. Needs root only to start listening: it continues as
+the user who ran sudo or pkexec. Standard library only.
 """
 
 import argparse
@@ -24,6 +28,9 @@ import base64
 import ipaddress
 import json
 import os
+import pwd
+import select
+import shutil
 import signal
 import socket
 import struct
@@ -34,6 +41,9 @@ ETH_P_ALL = 0x0003
 SOL_PACKET = 263
 PACKET_ADD_MEMBERSHIP = 1
 PACKET_MR_PROMISC = 1
+SO_RCVBUFFORCE = 33
+RECEIVE_BUFFER = 16 * 1024 * 1024  # so bursts such as video aren't lost
+MIN_FREE = 1024 ** 3   # stop before the disk is full
 FIN, SYN, RST, ACK = 0x01, 0x02, 0x04, 0x10
 ANSWERED_IDLE = 1.0    # an answered exchange is over after this much silence
 UNANSWERED_IDLE = 5.0  # wait longer for an answer that hasn't come
@@ -104,7 +114,7 @@ class Conversation:
 
     def reset(self):
         self.request, self.response = bytearray(), bytearray()
-        self.started, self.incomplete = None, False
+        self.started, self.incomplete, self.answer_incomplete = None, False, False
 
     def add(self, sender, data, lost=False):
         self.last = time.monotonic()
@@ -117,7 +127,11 @@ class Conversation:
         buffer = self.request if sender == self.client else self.response
         room = MAX_MESSAGE - len(buffer)
         buffer += data[:room]
-        self.incomplete |= lost or len(data) > room
+        if lost or len(data) > room:
+            if sender == self.client:
+                self.incomplete = True
+            else:
+                self.answer_incomplete = True
 
     def flush(self):
         if self.started is not None:
@@ -128,7 +142,8 @@ class Conversation:
                 "summary": summarize(bytes(self.request or self.response)),
                 "request": base64.b64encode(self.request).decode(),
                 "response": base64.b64encode(self.response).decode(),
-                "incomplete": self.incomplete,
+                "incomplete": self.incomplete,  # the request; it can't be sent again
+                "answer_incomplete": self.answer_incomplete,
             })
         self.reset()
 
@@ -150,15 +165,21 @@ def summarize(data: bytes) -> str:
 
 
 class Recorder:
-    def __init__(self, devices, emit):
+    def __init__(self, devices, emit, ignore=None):
         """devices: up to two addresses that must all take part in recorded traffic."""
-        self.devices, self.emit = set(devices), emit
+        self.devices, self.emit, self.ignore = set(devices), emit, ignore
         self.conversations = {}
 
-    def packet(self, frame):
+    def packet(self, frame) -> bool:
+        """Returns False for traffic to leave out of every file."""
         parsed = parse_packet(frame)
-        if not parsed or not self.devices <= {parsed[1], parsed[3]}:
-            return
+        if parsed and self.ignore in (parsed[1:3], parsed[3:5]):
+            return False
+        if parsed and self.devices <= {parsed[1], parsed[3]}:
+            self.exchange(parsed)
+        return True
+
+    def exchange(self, parsed):
         proto, src, sport, dst, dport, seq, flags, payload = parsed
         sender, receiver = (src, sport), (dst, dport)
         key = (proto, *sorted((sender, receiver)))
@@ -200,22 +221,53 @@ class Recorder:
             conv.flush()
 
 
-def open_log(path):
+def drop_root():
+    """Continue as the user who started us, before touching any file or parsing any packet."""
+    uid = int(os.environ.get("PKEXEC_UID") or os.environ.get("SUDO_UID") or 0)
+    if os.geteuid() != 0 or uid == 0:
+        return
+    gid = pwd.getpwuid(uid).pw_gid
+    os.setgroups([])
+    os.setresgid(gid, gid, gid)
+    os.setresuid(uid, uid, uid)
+
+
+def open_private(path, mode):
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
-    if os.geteuid() == 0 and "SUDO_UID" in os.environ:  # give it to the user, not root
-        os.fchown(fd, int(os.environ["SUDO_UID"]), int(os.environ["SUDO_GID"]))
     os.fchmod(fd, 0o600)
-    return os.fdopen(fd, "a")
+    return os.fdopen(fd, mode)
+
+
+class RawFile:
+    """Every packet, in the pcap format."""
+
+    def __init__(self, path):
+        self.file = open_private(path, "ab")
+        if self.file.tell() == 0:
+            self.file.write(struct.pack("=IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 256 * 1024, 1))
+
+    def packet(self, frame):
+        seconds, micros = divmod(time.time_ns() // 1000, 1_000_000)
+        self.file.write(struct.pack("=IIII", seconds, micros, len(frame), len(frame)) + frame)
 
 
 def main():
     def ipv4(text):
         return str(ipaddress.IPv4Address(text))
+
+    def endpoint(text):
+        address, _, port = text.rpartition(":")
+        return ipv4(address), int(port)
     parser = argparse.ArgumentParser(description="Record what devices say to each other.")
     parser.add_argument("iface", help="e.g. hotspotbr0")
     parser.add_argument("devices", type=ipv4, nargs="*", metavar="device",
                         help="IPv4 address; one: all its traffic, two: only between them, none: everything")
     parser.add_argument("--out", default="traffic.jsonl", help="file to append to (default: %(default)s)")
+    parser.add_argument("--raw", help="also save every packet on the interface to this pcap file")
+    parser.add_argument("--ignore", type=endpoint, metavar="ADDRESS:PORT",
+                        help="leave this server's traffic out of both files")
+    parser.add_argument("--until-eof", action="store_true",
+                        help="stop when standard input closes, and don't list the exchanges")
     args = parser.parse_args()
     if len(args.devices) > 2 or len(set(args.devices)) < len(args.devices):
         parser.error("give at most two devices, and different ones")
@@ -227,43 +279,69 @@ def main():
         # A bridge only shows us frames between its ports in promiscuous mode.
         sock.setsockopt(SOL_PACKET, PACKET_ADD_MEMBERSHIP,
                         struct.pack("iHH8s", index, PACKET_MR_PROMISC, 0, b""))
-        log = open_log(args.out)
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, SO_RCVBUFFORCE, RECEIVE_BUFFER)
+        except PermissionError:  # only CAP_NET_RAW, as in the lab
+            pass
+        drop_root()
+        log = open_private(args.out, "a")
+        raw = RawFile(args.raw) if args.raw else None
     except PermissionError as e:
         sys.exit(f"{e}. Capturing needs root: sudo ./traffic.py …")
     except OSError as e:
         sys.exit(f"Can't record on {args.iface}: {e}")
-    sock.settimeout(0.5)
 
     def emit(event):
         log.write(json.dumps(event) + "\n")
         log.flush()
+        if args.until_eof:
+            return
         clock = time.strftime("%H:%M:%S", time.localtime(event["time"]))
         sizes = [len(base64.b64decode(event[k])) for k in ("request", "response")]
         print(f"{clock} {event['src']} -> {event['dst']}:{event['dport']}/{event['proto']}  "
               f"{event['summary']}  ({sizes[0]} B sent, {sizes[1]} B back)", flush=True)
 
+    def same_interface():
+        try:
+            return socket.if_nametoindex(args.iface) == index
+        except OSError:
+            return False
+
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    recorder = Recorder(args.devices, emit)
+    recorder = Recorder(args.devices, emit, args.ignore)
     who = " <-> ".join(args.devices) if len(args.devices) != 1 else f"{args.devices[0]} <-> anyone"
-    print(f"Recording {who or 'everything'} on {args.iface} to {args.out}. Ctrl+C to stop.",
-          flush=True)
+    print(f"Recording {who or 'everything'} on {args.iface} to {args.out}."
+          + ("" if args.until_eof else " Ctrl+C to stop."), flush=True)
+    inputs = [sock, sys.stdin] if args.until_eof else [sock]
     last_tick = time.monotonic()
     try:
         while True:
-            try:
-                recorder.packet(sock.recv(256 * 1024))
-            except socket.timeout:
-                pass
-            except OSError:  # interface went down; it may come back
-                time.sleep(0.5)
+            ready = select.select(inputs, [], [], 0.5)[0]
+            if sys.stdin in ready and not os.read(sys.stdin.fileno(), 1024):
+                break
+            if sock in ready:
+                try:
+                    frame = sock.recv(256 * 1024)
+                    if recorder.packet(frame) and raw:
+                        raw.packet(frame)
+                except OSError:  # interface went down; it may come back
+                    time.sleep(0.5)
             if time.monotonic() - last_tick > 0.5:
                 last_tick = time.monotonic()
                 recorder.tick()
+                if raw:
+                    raw.file.flush()
+                if not same_interface():
+                    sys.exit(f"{args.iface} is gone.")
+                if shutil.disk_usage(os.path.dirname(os.path.abspath(args.out))).free < MIN_FREE:
+                    sys.exit("The disk is almost full.")
     except KeyboardInterrupt:
         pass
     finally:
         recorder.finish()
         log.close()
+        if raw:
+            raw.file.close()
 
 
 if __name__ == "__main__":
