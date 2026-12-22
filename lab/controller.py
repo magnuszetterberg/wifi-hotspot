@@ -1,7 +1,7 @@
 """Stand-in for the device that sends commands: works through a list, over and over.
 Like many real ones it also sends a constant stream of pings, each one different.
 
-    controller.py DEVICE_IP
+    controller.py DEVICE_IP SECOND_DEVICE_IP
 """
 
 import json
@@ -11,14 +11,14 @@ import threading
 import time
 import urllib.request
 
-DEVICE = sys.argv[1]
+DEVICE, SECOND_DEVICE = sys.argv[1:3]
 PAUSE = 3
 PING_PAUSE = 0.5
 
 
-def http(path, data=None):
+def http(path, data=None, device=DEVICE):
     body = None if data is None else json.dumps(data).encode()
-    request = urllib.request.Request(f"http://{DEVICE}{path}", data=body,
+    request = urllib.request.Request(f"http://{device}{path}", data=body,
                                      headers={"Content-Type": "application/json"} if body else {})
     with urllib.request.urlopen(request, timeout=5) as response:
         return response.read()
@@ -40,6 +40,7 @@ def blink():
 
 ACTIONS = [
     ("power on", lambda: http("/api/power", {"on": True})),
+    ("second lamp on", lambda: http("/api/power", {"on": True}, SECOND_DEVICE)),
     ("brightness 80", lambda: http("/api/brightness", {"value": 80})),
     ("color red", lambda: set_color("ff0000")),
     ("blink", blink),

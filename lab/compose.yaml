@@ -1,4 +1,4 @@
-# Two fake devices on a bridge, like the hotspot's own bridge with its LAN port on,
+# A fake controller and two fake lamps on a bridge, like the hotspot's own bridge with its LAN port on,
 # plus the recorder and the replay page. See README.md.
 name: hotspot-lab
 
@@ -15,22 +15,27 @@ services:
     command: python /app/lab/device.py
     networks: {lan: {ipv4_address: 10.77.0.102}}
 
+  device2:
+    <<: *python
+    command: python /app/lab/device.py
+    networks: {lan: {ipv4_address: 10.77.0.104}}
+
   capture:
     <<: *python
-    command: python /app/traffic.py hotspot-lab0 10.77.0.101 10.77.0.102 --out /data/traffic.jsonl
+    command: python /app/traffic.py hotspot-lab0 10.77.0.101 --out /data/traffic.jsonl
     network_mode: host  # the bridge lives on the host
     cap_add: [NET_RAW]
     depends_on: [device]
 
   controller:
     <<: *python
-    command: python /app/lab/controller.py 10.77.0.102
+    command: python /app/lab/controller.py 10.77.0.102 10.77.0.104
     networks: {lan: {ipv4_address: 10.77.0.101}}
-    depends_on: [device, capture]
+    depends_on: [device, device2, capture]
 
   replay:
     <<: *python
-    command: python /app/lab/replay.py 10.77.0.102 --log /data/traffic.jsonl --host 0.0.0.0
+    command: python /app/lab/replay.py --log /data/traffic.jsonl --host 0.0.0.0
     networks: {lan: {ipv4_address: 10.77.0.103}}
     ports: ["127.0.0.1:7430:7430"]
     depends_on: [device]

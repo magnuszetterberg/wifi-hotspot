@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""Record what two devices on the hotspot say to each other.
+"""Record what devices on the hotspot say to each other.
 
-    sudo ./traffic.py IFACE DEVICE_A DEVICE_B [--out traffic.jsonl]
+    sudo ./traffic.py IFACE [DEVICE [DEVICE]] [--out traffic.jsonl]
 
-IFACE is the interface both devices' traffic crosses: hotspotbr0 when the
+One DEVICE (an IPv4 address) records everything it says to anyone, including the
+internet. Two record only what they say to each other. None records everybody.
+
+IFACE is the interface the traffic crosses: hotspotbr0 when the
 hotspot runs with its LAN port on, otherwise the Wi-Fi interface. Traffic
 between two Wi-Fi clients is normally relayed inside the Wi-Fi driver or card
 and never shows up here.
@@ -147,13 +150,14 @@ def summarize(data: bytes) -> str:
 
 
 class Recorder:
-    def __init__(self, a, b, emit):
-        self.pair, self.emit = {a, b}, emit
+    def __init__(self, devices, emit):
+        """devices: up to two addresses that must all take part in recorded traffic."""
+        self.devices, self.emit = set(devices), emit
         self.conversations = {}
 
     def packet(self, frame):
         parsed = parse_packet(frame)
-        if not parsed or {parsed[1], parsed[3]} != self.pair:
+        if not parsed or not self.devices <= {parsed[1], parsed[3]}:
             return
         proto, src, sport, dst, dport, seq, flags, payload = parsed
         sender, receiver = (src, sport), (dst, dport)
@@ -207,14 +211,14 @@ def open_log(path):
 def main():
     def ipv4(text):
         return str(ipaddress.IPv4Address(text))
-    parser = argparse.ArgumentParser(description="Record what two devices say to each other.")
+    parser = argparse.ArgumentParser(description="Record what devices say to each other.")
     parser.add_argument("iface", help="e.g. hotspotbr0")
-    parser.add_argument("device_a", type=ipv4, help="IPv4 address")
-    parser.add_argument("device_b", type=ipv4, help="IPv4 address")
+    parser.add_argument("devices", type=ipv4, nargs="*", metavar="device",
+                        help="IPv4 address; one: all its traffic, two: only between them, none: everything")
     parser.add_argument("--out", default="traffic.jsonl", help="file to append to (default: %(default)s)")
     args = parser.parse_args()
-    if args.device_a == args.device_b:
-        parser.error("give two different devices")
+    if len(args.devices) > 2 or len(set(args.devices)) < len(args.devices):
+        parser.error("give at most two devices, and different ones")
 
     try:
         index = socket.if_nametoindex(args.iface)
@@ -239,8 +243,9 @@ def main():
               f"{event['summary']}  ({sizes[0]} B sent, {sizes[1]} B back)", flush=True)
 
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    recorder = Recorder(args.device_a, args.device_b, emit)
-    print(f"Recording {args.device_a} <-> {args.device_b} on {args.iface} to {args.out}. Ctrl+C to stop.",
+    recorder = Recorder(args.devices, emit)
+    who = " <-> ".join(args.devices) if len(args.devices) != 1 else f"{args.devices[0]} <-> anyone"
+    print(f"Recording {who or 'everything'} on {args.iface} to {args.out}. Ctrl+C to stop.",
           flush=True)
     last_tick = time.monotonic()
     try:

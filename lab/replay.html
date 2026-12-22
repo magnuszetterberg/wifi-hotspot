@@ -43,6 +43,12 @@
     <button type="button" id="unmark" class="link">Show all times</button>
   </span>
 </div>
+<form id="note-form">
+  <input id="note" aria-label="Note" maxlength="200" placeholder="Note what you do on the controller, for example: pressed ON" autocomplete="off">
+  <button>Add note</button>
+</form>
+<p id="note-error" class="error" role="alert" hidden></p>
+<details><summary>Notes (<span id="note-count">0</span>)</summary><ul id="notes"></ul></details>
 <p id="intro">Loading…</p>
 <ul id="list"></ul>
 <script src="/replay.js"></script>

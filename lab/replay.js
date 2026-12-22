@@ -42,10 +42,12 @@ function createRow(r) {
   hide.onclick = () => addToFilter(`-${r.similar}`);
   const only = el('button', { type: 'button', className: 'link', textContent: 'Only similar' });
   only.onclick = () => addToFilter(r.similar);
+  const there = el('button', { type: 'button', className: 'link', textContent: `Only to ${r.dst}` });
+  there.onclick = () => addToFilter(`to:${r.dst}`);
   const row = el('li', {},
     el('div', { className: 'top' },
       el('div', {}, el('div', { className: 'title', textContent: r.summary }), meta), button),
-    el('div', { className: 'actions' }, hide, only),
+    el('div', { className: 'actions' }, hide, only, there),
     el('details', {}, el('summary', { textContent: 'Recorded request and answer' }),
       el('pre', { textContent: r.data }),
       el('pre', { textContent: r.response || '(no answer)' })),
@@ -55,14 +57,15 @@ function createRow(r) {
 }
 
 function render({ device, total, matching, requests }) {
+  const target = device ? ` to ${device}` : '';
   const shown = requests.length < matching ? `, showing the newest ${requests.length}` : '';
   $('intro').textContent = total
-    ? `${matching} of ${total} different requests to ${device} match${shown}. Newest first.`
-    : `Nothing recorded for ${device} yet.`;
+    ? `${matching} of ${total} different requests${target} match${shown}. Newest first.`
+    : `No requests${target} recorded yet.`;
   const wanted = requests.map((r) => {
     if (!rows.has(r.id)) rows.set(r.id, createRow(r));
     const row = rows.get(r.id);
-    row.meta.textContent = `${r.proto.toUpperCase()} port ${r.port} · seen ${r.count}×, `
+    row.meta.textContent = `${r.srcs.join(', ')} → ${r.dst} · ${r.proto.toUpperCase()} port ${r.port} · seen ${r.count}×, `
       + `last at ${new Date(r.last * 1000).toLocaleTimeString()}`;
     return row;
   });
@@ -107,6 +110,34 @@ $('mark').onclick = async () => {
 };
 $('unmark').onclick = () => { mark = null; $('marked').hidden = true; refresh(); };
 
+async function showNotes() {
+  const notes = await (await fetch('/api/notes')).json();
+  $('note-count').textContent = notes.length;
+  $('notes').replaceChildren(...notes.map((n) => el('li', {
+    textContent: `${new Date(n.time * 1000).toLocaleTimeString()} ${n.text}`,
+  })));
+}
+
+$('note-form').onsubmit = async (event) => {
+  event.preventDefault();
+  let error;
+  try {
+    const reply = await fetch('/api/notes', {
+      method: 'POST', headers: { 'X-Requested-With': 'replay' }, body: $('note').value,
+    });
+    ({ error } = await reply.json());
+    if (!error) {
+      $('note').value = '';
+      await showNotes();
+    }
+  } catch {
+    error = 'Can’t reach the replay server.';
+  }
+  $('note-error').hidden = !error;
+  $('note-error').textContent = error ?? '';
+};
+
+showNotes().catch(() => {});
 fetch('/api/syntax').then((r) => r.json()).then((syntax) => {
   for (const [example, meaning] of syntax) {
     $('syntax').append(el('dt', { textContent: example }), el('dd', { textContent: meaning }));

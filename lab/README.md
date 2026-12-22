@@ -1,7 +1,7 @@
 # Traffic lab
 
 Record the commands one device sends another, then send them yourself from a web
-page, so the sending device is no longer needed. Try it here on two fake devices in
+page, so the sending device is no longer needed. Try it here on fake devices in
 containers, then use the same two scripts on real ones.
 
 ## Try it
@@ -14,7 +14,7 @@ docker compose up -d
 docker compose logs -f capture      # one line per recorded exchange; Ctrl+C to leave
 ```
 
-After about 20 seconds every command has been recorded. Now remove the controller
+After about 25 seconds every command has been recorded. Now remove the controller
 and take over from the page:
 
 ```sh
@@ -36,7 +36,7 @@ ping twice a second, each one different. To find what one button does:
    recorded before: switch from "never seen before" to "everything sent".
 
 The filter box takes words, phrases, exclusions, bytes, regular expressions and more,
-for example `method:POST -ping` or `hex:"aa 01" OR proto:udp`. The page lists it all
+for example `method:POST -ping`, `to:10.77.0.104` or `hex:"aa 01" OR proto:udp`. The page lists it all
 under "What you can type". Hide similar just adds an exclusion there, so you can edit
 or delete it.
 
@@ -44,7 +44,8 @@ or delete it.
 |---|---|
 | `controller` (10.77.0.101) | Fake sender: works through a list of commands, over and over, plus constant pings |
 | `device` (10.77.0.102) | Fake smart lamp: HTTP on 80, a binary protocol on TCP 9000, text on UDP 9001 |
-| `capture` | `../traffic.py`, listening on the bridge between them |
+| `device2` (10.77.0.104) | A second lamp, which the controller only switches on |
+| `capture` | `../traffic.py`, recording everything the controller says to anyone |
 | `replay` | `replay.py`, the web page |
 
 The capture container uses the host's network, so it needs regular (not rootless) Docker.
@@ -55,15 +56,22 @@ Turn the hotspot on, find both IP addresses in its Clients tab, and reserve them
 they don't change. Then, from the repository's main folder:
 
 ```sh
-sudo ./traffic.py hotspotbr0 CONTROLLER_IP DEVICE_IP
+sudo ./traffic.py hotspotbr0 CONTROLLER_IP
 ```
+
+That records everything the controller says to anyone, which also shows whether it talks
+to the device directly or through a server on the internet. Add `DEVICE_IP` to record only
+what those two say to each other, or leave out both addresses to record everybody.
 
 Start it before the controller connects, and do one thing at a time on the controller.
 Then, without `sudo`:
 
 ```sh
-./lab/replay.py DEVICE_IP
+./lab/replay.py
 ```
+
+**Send** goes to the address the request was recorded going to. Add `DEVICE_IP` to list only
+requests to that device.
 
 - `hotspotbr0` exists when the hotspot runs with its LAN port on. It sees traffic between
   a wired and a Wi-Fi device. **Two Wi-Fi devices normally talk to each other without
@@ -71,6 +79,24 @@ Then, without `sudo`:
   limitation: its containers are always on a bridge.
 - `traffic.jsonl` holds everything sent, including any passwords. Git ignores it.
 - The replay page has no login. It listens on your own machine only, unless you pass `--host`.
+
+## Getting help to find the right traffic
+
+Write a note on the replay page, such as "pressed ON", then do it within a few seconds.
+Leave about 15 seconds between actions, and repeat each one a couple of times. Then:
+
+```sh
+./lab/report.py                          # summary: who talks to whom, and what happened around each note
+./lab/report.py "to:10.42.0.50 -ping"    # the same, filtered
+./lab/report.py --full "path:/api/power" # whole requests and answers
+```
+
+For the containers, run it inside the replay one:
+`docker compose exec replay python /app/lab/report.py --log /data/traffic.jsonl`.
+
+The report is short enough to give to an AI assistant such as Claude, or to let Claude Code
+run itself. It can contain passwords and tokens from the recording, so read it before
+sharing it.
 
 ## What replaying can't do
 
