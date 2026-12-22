@@ -6,7 +6,8 @@ containers, then use the same two scripts on real ones.
 
 ## Try it
 
-On Linux with Docker and its Compose plugin:
+On Linux with Docker and its Compose plugin, or on Windows with Docker Desktop running
+(the same commands work in PowerShell):
 
 ```sh
 cd lab
@@ -36,9 +37,22 @@ ping twice a second, each one different. To find what one button does:
    recorded before: switch from "never seen before" to "everything sent".
 
 The filter box takes words, phrases, exclusions, bytes, regular expressions and more,
-for example `method:POST -ping`, `to:10.77.0.104` or `hex:"aa 01" OR proto:udp`. The page lists it all
+for example `method:POST -ping` or `hex:"aa 01" OR proto:udp`. The page lists it all
 under "What you can type". Hide similar just adds an exclusion there, so you can edit
 or delete it.
+
+To filter by IP address:
+
+| Filter | Shows |
+|---|---|
+| `to:10.77.0.104` | Requests to that address |
+| `from:10.77.0.101` | Requests from that address |
+| `ip:10.77.0.104` | Requests to or from it |
+| `answeredby:10.77.0.104` | Requests that address answered |
+
+Ranges work too, like `to:10.77.0.0/24`, and a `-` in front leaves the address out.
+
+### The containers
 
 | Container | Role |
 |---|---|
@@ -52,6 +66,8 @@ The capture container uses the host's network, so it needs regular (not rootless
 
 ## With real devices
 
+This part needs the Linux machine that runs the hotspot.
+
 Turn the hotspot on, find both IP addresses in its Clients tab, and reserve them so
 they don't change. Then, from the repository's main folder:
 
@@ -63,12 +79,17 @@ That records everything the controller says to anyone, which also shows whether 
 to the device directly or through a server on the internet. Add `DEVICE_IP` to record only
 what those two say to each other, or leave out both addresses to record everybody.
 
-Start it before the controller connects, and do one thing at a time on the controller.
-Then, without `sudo`:
+Start it before the controller connects, and leave it running. In a **second terminal**,
+in the same folder and without `sudo`, start the page:
 
 ```sh
 ./lab/replay.py
 ```
+
+Open <http://localhost:7430/> while you record: requests show up as they happen, and you
+can only note what you're doing at the time you do it. Do one thing at a time on the
+controller. When you have what you need, stop the recorder with Ctrl+C, disconnect the
+controller and use the page to send the requests yourself.
 
 **Send** goes to the address the request was recorded going to. Add `DEVICE_IP` to list only
 requests to that device.
@@ -82,7 +103,8 @@ requests to that device.
 
 ## Getting help to find the right traffic
 
-Write a note on the replay page, such as "pressed ON", then do it within a few seconds.
+While recording, write a note on the replay page, such as "pressed ON", press **Add note**,
+then do it within a few seconds.
 Leave about 15 seconds between actions, and repeat each one a couple of times. Then:
 
 ```sh
