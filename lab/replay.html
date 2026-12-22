@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Replay requests</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 48rem; margin: 2rem auto; padding: 0 1rem; }
+  ul { list-style: none; padding: 0; }
+  li { border: 1px solid #8886; border-radius: 8px; padding: 1rem; margin-bottom: 1rem; }
+  .top { display: flex; gap: 1rem; align-items: start; justify-content: space-between; }
+  .title { font-weight: 600; overflow-wrap: anywhere; }
+  .meta { opacity: .75; font-size: .9rem; }
+  button { font: inherit; padding: .4rem 1.1rem; cursor: pointer; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #8882; padding: .6rem; border-radius: 6px; margin: .4rem 0; }
+</style>
+</head>
+<body>
+<h1>Replay requests</h1>
+<p id="intro" role="status">Loading…</p>
+<ul id="list"></ul>
+<script src="/replay.js"></script>
+</body>
+</html>

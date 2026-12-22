@@ -143,3 +143,5 @@ Settings are saved as you edit them, so every open browser shows the same. They 
 - `core.py`: everything that touches the system.
 - `web/`: the page. Plain HTML, CSS and JavaScript, no build step, nothing loaded from the internet.
 - `sniffer.py`: the optional root helper.
+- `traffic.py`: standalone recorder for the traffic between two devices, not part of the page.
+- `lab/`: two fake devices in containers to try it on, and a page that replays what it recorded. See [lab/README.md](lab/README.md).

@@ -1,0 +1,54 @@
+"""Stand-in for the device that sends commands: works through a list, over and over.
+
+    controller.py DEVICE_IP
+"""
+
+import json
+import socket
+import sys
+import time
+import urllib.request
+
+DEVICE = sys.argv[1]
+PAUSE = 3
+
+
+def http(path, data=None):
+    body = None if data is None else json.dumps(data).encode()
+    request = urllib.request.Request(f"http://{DEVICE}{path}", data=body,
+                                     headers={"Content-Type": "application/json"} if body else {})
+    with urllib.request.urlopen(request, timeout=5) as response:
+        return response.read()
+
+
+def set_color(rgb):
+    frame = b"\xaa\x01\x03" + bytes.fromhex(rgb)
+    with socket.create_connection((DEVICE, 9000), timeout=5) as s:
+        s.sendall(frame + bytes([sum(frame) % 256]))
+        return s.recv(16)
+
+
+def blink():
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(5)
+        s.sendto(b"BLINK", (DEVICE, 9001))
+        return s.recv(16)
+
+
+ACTIONS = [
+    ("power on", lambda: http("/api/power", {"on": True})),
+    ("brightness 80", lambda: http("/api/brightness", {"value": 80})),
+    ("color red", lambda: set_color("ff0000")),
+    ("blink", blink),
+    ("read state", lambda: http("/api/state")),
+    ("color blue", lambda: set_color("0000ff")),
+    ("power off", lambda: http("/api/power", {"on": False})),
+]
+
+while True:
+    for name, action in ACTIONS:
+        try:
+            print(f"{name}: {action()}", flush=True)
+        except OSError as e:
+            print(f"{name}: failed, {e}", flush=True)
+        time.sleep(PAUSE)

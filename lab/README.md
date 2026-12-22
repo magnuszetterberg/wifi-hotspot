@@ -1,0 +1,65 @@
+# Traffic lab
+
+Record the commands one device sends another, then send them yourself from a web
+page, so the sending device is no longer needed. Try it here on two fake devices in
+containers, then use the same two scripts on real ones.
+
+## Try it
+
+On Linux with Docker and its Compose plugin:
+
+```sh
+cd lab
+docker compose up -d
+docker compose logs -f capture      # one line per recorded exchange; Ctrl+C to leave
+```
+
+After about 20 seconds every command has been recorded. Now remove the controller
+and take over from the page:
+
+```sh
+docker compose stop controller
+docker compose logs -f device       # watch it obey
+```
+
+Open <http://localhost:7430/> and press **Send**. To clean up, including the recording:
+`docker compose down -v`.
+
+| Container | Role |
+|---|---|
+| `controller` (10.77.0.101) | Fake sender: works through a list of commands, over and over |
+| `device` (10.77.0.102) | Fake smart lamp: HTTP on 80, a binary protocol on TCP 9000, text on UDP 9001 |
+| `capture` | `../traffic.py`, listening on the bridge between them |
+| `replay` | `replay.py`, the web page |
+
+The capture container uses the host's network, so it needs regular (not rootless) Docker.
+
+## With real devices
+
+Turn the hotspot on, find both IP addresses in its Clients tab, and reserve them so
+they don't change. Then, from the repository's main folder:
+
+```sh
+sudo ./traffic.py hotspotbr0 CONTROLLER_IP DEVICE_IP
+```
+
+Start it before the controller connects, and do one thing at a time on the controller.
+Then, without `sudo`:
+
+```sh
+./lab/replay.py DEVICE_IP
+```
+
+- `hotspotbr0` exists when the hotspot runs with its LAN port on. It sees traffic between
+  a wired and a Wi-Fi device. **Two Wi-Fi devices normally talk to each other without
+  Linux seeing it**, so connect one of them by cable. The lab doesn't show this
+  limitation: its containers are always on a bridge.
+- `traffic.jsonl` holds everything sent, including any passwords. Git ignores it.
+- The replay page has no login. It listens on your own machine only, unless you pass `--host`.
+
+## What replaying can't do
+
+Each request is sent unchanged over a new connection. That isn't enough when the device
+expects a login first on the same connection, a counter, a timestamp or a one-time
+token, or when the traffic is encrypted (shown as TLS). Those need code that speaks the
+protocol; the recording is the starting point for writing it.
