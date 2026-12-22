@@ -1,4 +1,5 @@
 """Stand-in for the device that sends commands: works through a list, over and over.
+Like many real ones it also sends a constant stream of pings, each one different.
 
     controller.py DEVICE_IP
 """
@@ -6,11 +7,13 @@
 import json
 import socket
 import sys
+import threading
 import time
 import urllib.request
 
 DEVICE = sys.argv[1]
 PAUSE = 3
+PING_PAUSE = 0.5
 
 
 def http(path, data=None):
@@ -45,6 +48,19 @@ ACTIONS = [
     ("power off", lambda: http("/api/power", {"on": False})),
 ]
 
+
+def ping_forever():
+    n = 0
+    while True:
+        n += 1
+        try:
+            http(f"/api/ping?n={n}")
+        except OSError:
+            pass
+        time.sleep(PING_PAUSE)
+
+
+threading.Thread(target=ping_forever, daemon=True).start()
 while True:
     for name, action in ACTIONS:
         try:

@@ -3,7 +3,8 @@
 
     ./lab/replay.py DEVICE_IP [--log traffic.jsonl] [--port 7430]
 
-Lists the different requests traffic.py recorded going to DEVICE_IP. Each one is
+Lists the different requests traffic.py recorded going to DEVICE_IP, with a filter
+(search.py) to find the interesting ones. Each one is
 sent over its own new connection, byte for byte. There is no login, so it only
 listens on this machine by default. Standard library only.
 """
@@ -14,49 +15,73 @@ import hashlib
 import http.server
 import json
 import socket
+import threading
+import time
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from search import SYNTAX, parse, readable, similar
 
 HERE = Path(__file__).resolve().parent
 FIRST_BYTE_SECONDS = 5
 IDLE_SECONDS = 0.5
 MAX_ANSWER = 1024 * 1024
+MAX_SHOWN = 200     # requests on the page at once
+MAX_PREVIEW = 4000  # characters of each request and answer shown
 FILES = {"/": ("replay.html", "text/html; charset=utf-8"),
          "/replay.js": ("replay.js", "text/javascript; charset=utf-8")}
 
 
-def readable(data: bytes) -> str:
-    try:
-        text = data.decode()
-        if all(c.isprintable() or c in "\r\n\t" for c in text):
-            return text.replace("\r\n", "\n")
-    except UnicodeDecodeError:
-        pass
-    return data.hex(" ")
+class Recording:
+    """The different requests to one device in traffic.py's log, which may still be growing."""
 
+    def __init__(self, path: Path, device: str):
+        self.path, self.device = path, device
+        self.lock = threading.Lock()
+        self.position = 0
+        self.requests = {}  # id -> request, in the order first seen
 
-def recorded_requests(log: Path, device: str) -> dict:
-    """{id: request} of the different requests to device, in the order first seen."""
-    try:
-        lines = log.read_text().splitlines()
-    except FileNotFoundError:
-        return {}
-    found = {}
-    for line in lines:
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue  # still being written
-        if event["dst"] != device or not event["request"] or event["incomplete"]:
-            continue
+    def update(self) -> dict:
+        """Read what was added since last time and return all requests, as copies."""
+        with self.lock:
+            try:
+                with self.path.open("rb") as f:
+                    if f.seek(0, 2) < self.position:  # the log was replaced: start over
+                        self.position, self.requests = 0, {}
+                    f.seek(self.position)
+                    for line in f:
+                        if not line.endswith(b"\n"):
+                            break  # still being written
+                        self.position += len(line)
+                        self.add(json.loads(line))
+            except FileNotFoundError:
+                self.position, self.requests = 0, {}
+            return {key: dict(r) for key, r in self.requests.items()}
+
+    def add(self, event):
+        if event["dst"] != self.device or not event["request"] or event["incomplete"]:
+            return
         data = base64.b64decode(event["request"])
         key = hashlib.sha256(f"{event['proto']} {event['dport']} ".encode() + data).hexdigest()[:16]
-        entry = found.setdefault(key, {
-            "id": key, "proto": event["proto"], "port": event["dport"],
-            "summary": event["summary"], "data": data, "count": 0})
+        entry = self.requests.setdefault(key, {
+            "id": key, "proto": event["proto"], "port": event["dport"], "summary": event["summary"],
+            "data": data, "text": readable(data), "similar": similar(data),
+            "first": event["time"], "count": 0})
         entry["count"] += 1
         entry["last"] = event["time"]
         entry["response"] = base64.b64decode(event["response"])
-    return found
+
+    def search(self, query, seen_after=0.0, new_after=0.0) -> dict:
+        """What the page shows: newest first, at most MAX_SHOWN. ValueError for a bad query."""
+        match = parse(query)
+        everything = self.update()
+        found = [r for r in everything.values()
+                 if r["last"] >= seen_after and r["first"] >= new_after and match(r)]
+        found.sort(key=lambda r: r["first"], reverse=True)
+        return {"device": self.device, "total": len(everything), "matching": len(found), "requests": [
+            {**{k: r[k] for k in ("id", "proto", "port", "summary", "similar", "count", "last")},
+             "data": r["text"][:MAX_PREVIEW], "response": readable(r["response"])[:MAX_PREVIEW]}
+            for r in found[:MAX_SHOWN]]}
 
 
 def send(device, entry) -> bytes:
@@ -80,8 +105,7 @@ def send(device, entry) -> bytes:
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
-    device: str
-    log: Path
+    recording: Recording
 
     def reply(self, status, body, content_type="application/json"):
         if not isinstance(body, bytes):
@@ -99,11 +123,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path in FILES:
             name, content_type = FILES[self.path]
             return self.reply(200, (HERE / name).read_bytes(), content_type)
-        if self.path == "/api/requests":
-            found = recorded_requests(self.log, self.device)
-            return self.reply(200, {"device": self.device, "requests": [
-                {**r, "data": readable(r["data"]), "response": readable(r["response"])}
-                for r in found.values()]})
+        url = urlsplit(self.path)
+        if url.path == "/api/requests":
+            args = {k: v[0] for k, v in parse_qs(url.query).items()}
+            try:
+                return self.reply(200, self.recording.search(
+                    args.get("q", ""), float(args.get("seen_after", 0)), float(args.get("new_after", 0))))
+            except ValueError as e:
+                return self.reply(400, {"error": str(e)})
+        if url.path == "/api/syntax":
+            return self.reply(200, SYNTAX)
+        if url.path == "/api/time":  # the page's clock may differ from the recorder's
+            return self.reply(200, time.time())
         self.reply(404, {"error": "Not found"})
 
     def do_POST(self):
@@ -111,13 +142,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.headers.get("X-Requested-With") != "replay":
             return self.reply(403, {"error": "Missing X-Requested-With header."})
         prefix, _, key = self.path.rpartition("/")
-        entry = recorded_requests(self.log, self.device).get(key) if prefix == "/api/send" else None
+        entry = self.recording.update().get(key) if prefix == "/api/send" else None
         if not entry:
             return self.reply(404, {"error": "No such recorded request."})
         try:
-            answer = send(self.device, entry)
+            answer = send(self.recording.device, entry)
         except OSError as e:
-            return self.reply(502, {"error": f"Couldn't reach {self.device}:{entry['port']}: {e}"})
+            return self.reply(502, {"error": f"Couldn't reach {self.recording.device}:{entry['port']}: {e}"})
         print(f"Sent {entry['summary']}: {len(answer)} B back", flush=True)
         self.reply(200, {"response": readable(answer)})
 
@@ -132,7 +163,7 @@ def main():
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=7430)
     args = parser.parse_args()
-    handler = type("BoundHandler", (Handler,), {"device": args.device, "log": args.log})
+    handler = type("BoundHandler", (Handler,), {"recording": Recording(args.log, args.device)})
     server = http.server.ThreadingHTTPServer((args.host, args.port), handler)
     print(f"Open http://localhost:{args.port}/ to control {args.device}", flush=True)
     try:

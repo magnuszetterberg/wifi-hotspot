@@ -13,12 +13,37 @@
   .title { font-weight: 600; overflow-wrap: anywhere; }
   .meta { opacity: .75; font-size: .9rem; }
   button { font: inherit; padding: .4rem 1.1rem; cursor: pointer; }
+  form { display: flex; gap: .5rem; margin: 1rem 0 .5rem; }
+  input { font: inherit; flex: 1; min-width: 0; padding: .4rem .6rem; }
+  .actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .5rem 0 1rem; }
+  .link { background: none; border: 0; padding: 0; text-decoration: underline; color: inherit; font-size: .9rem; }
+  .error { color: light-dark(#b00020, #ff8a80); }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: .3rem 1rem; }
+  dt { font-family: ui-monospace, monospace; }
+  dd { margin: 0; }
+  [hidden] { display: none !important; }
   pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #8882; padding: .6rem; border-radius: 6px; margin: .4rem 0; }
 </style>
 </head>
 <body>
 <h1>Replay requests</h1>
-<p id="intro" role="status">Loading…</p>
+<form id="filter-form" role="search">
+  <input id="filter" type="search" aria-label="Filter requests" placeholder="Filter, for example: method:POST -ping" autocomplete="off" spellcheck="false">
+</form>
+<p id="filter-error" class="error" role="alert" hidden></p>
+<details><summary>What you can type</summary><dl id="syntax"></dl></details>
+<div class="actions">
+  <button type="button" id="mark">Show only from now on</button>
+  <span id="marked" hidden>
+    Since <span id="mark-time"></span>:
+    <select id="mark-mode" aria-label="What to show since then">
+      <option value="new_after">never seen before</option>
+      <option value="seen_after">everything sent</option>
+    </select>
+    <button type="button" id="unmark" class="link">Show all times</button>
+  </span>
+</div>
+<p id="intro">Loading…</p>
 <ul id="list"></ul>
 <script src="/replay.js"></script>
 </body>

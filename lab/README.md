@@ -25,9 +25,24 @@ docker compose logs -f device       # watch it obey
 Open <http://localhost:7430/> and press **Send**. To clean up, including the recording:
 `docker compose down -v`.
 
+### Finding the right request
+
+Real devices often send a lot of background traffic. The fake controller does too: a
+ping twice a second, each one different. To find what one button does:
+
+1. Press **Hide similar** on background requests until the list is quiet.
+2. Press **Show only from now on**, then the button on the controller.
+3. What appears within a few seconds is your request. If nothing does, it may have been
+   recorded before: switch from "never seen before" to "everything sent".
+
+The filter box takes words, phrases, exclusions, bytes, regular expressions and more,
+for example `method:POST -ping` or `hex:"aa 01" OR proto:udp`. The page lists it all
+under "What you can type". Hide similar just adds an exclusion there, so you can edit
+or delete it.
+
 | Container | Role |
 |---|---|
-| `controller` (10.77.0.101) | Fake sender: works through a list of commands, over and over |
+| `controller` (10.77.0.101) | Fake sender: works through a list of commands, over and over, plus constant pings |
 | `device` (10.77.0.102) | Fake smart lamp: HTTP on 80, a binary protocol on TCP 9000, text on UDP 9001 |
 | `capture` | `../traffic.py`, listening on the bridge between them |
 | `replay` | `replay.py`, the web page |

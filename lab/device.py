@@ -33,7 +33,9 @@ class Http(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if self.path == "/api/state":
+        if self.path.startswith("/api/ping?"):
+            self.reply(200, {"pong": True})
+        elif self.path == "/api/state":
             self.reply(200, state)
         else:
             self.reply(404, {"error": "not found"})
